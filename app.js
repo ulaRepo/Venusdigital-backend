@@ -81,24 +81,73 @@ app.use('/admin', requireAuth, requireAdmin, require('./routes/admin.route'));
 
 const { startFeatureLifecycle } = require('./services/featureLifecycle.service');
 const { startMarketPriceRefresh } = require('./services/marketPrice.service');
-startFeatureLifecycle();
-startMarketPriceRefresh();
+// Background jobs start only after Mongo is connected (see connect block below).
 
 app.use((req, res, next) => next(createHttpError(404, 'Not found')));
 app.use((error, req, res, next) => {
-  if (error.message === 'Not allowed by CORS') return res.status(403).json({ success: false, error: error.message, message: error.message });
-  if (error && error.code === 11000) return res.status(409).json({ success: false, message: 'A record with that value already exists', errors: error.keyPattern || {} });
-  console.error(error);
-  return res.status(error.status || 500).json({ success: false, error: error.message || 'Internal Server Error', message: error.status ? error.message : 'Internal Server Error' });
+  // Never attempt a second response (avoids ERR_HTTP_HEADERS_SENT)
+  if (res.headersSent) {
+    return next(error);
+  }
+  if (error && error.message === 'Not allowed by CORS') {
+    return res.status(403).json({ success: false, error: error.message, message: error.message });
+  }
+  if (error && error.code === 11000) {
+    return res.status(409).json({ success: false, message: 'A record with that value already exists', errors: error.keyPattern || {} });
+  }
+  const status = Number(error && error.status) || 500;
+  const publicMessage = status >= 500 ? 'Internal Server Error' : (error && error.message) || 'Request failed';
+  console.error('[error]', status, error && (error.name || ''), error && error.message ? error.message : error);
+  return res.status(status).json({
+    success: false,
+    error: (error && error.message) || 'Internal Server Error',
+    message: publicMessage
+  });
 });
 
+function redactMongoUri(uri) {
+  try {
+    return String(uri || '').replace(/:\/\/([^:@\/]+):([^@\/]+)@/g, '://$1:***@');
+  } catch (_) {
+    return '[redacted]';
+  }
+}
+
 const PORT = process.env.PORT || 3000;
-mongoose.connect(process.env.MONGODB_URI)
+const mongoUri = process.env.MONGODB_URI;
+if (!mongoUri) {
+  console.error('MONGODB_URI must be set');
+  process.exit(1);
+}
+
+mongoose
+  .connect(mongoUri, {
+    // Modern driver options (safe across mongoose versions that still accept them)
+    serverSelectionTimeoutMS: 30000,
+    socketTimeoutMS: 45000,
+    maxPoolSize: 10,
+    minPoolSize: 1,
+    retryWrites: true,
+  })
   .then(() => {
     console.log('💾 connected...');
+    // Start background work only after DB is ready — prevents "no connection available" storms at boot
+    try { startFeatureLifecycle(); } catch (e) { console.error('[featureLifecycle] start failed:', e && e.message); }
+    try { startMarketPriceRefresh(); } catch (e) { console.error('[marketPrice] start failed:', e && e.message); }
     app.listen(PORT, () => console.log(`🚀 Backend @ http://127.0.0.1:${PORT}`));
   })
-  .catch(err => console.log(err.message));
+  .catch((err) => {
+    console.error('MongoDB connection failed:', err && err.message ? err.message : err);
+    console.error('URI (redacted):', redactMongoUri(mongoUri));
+    process.exit(1);
+  });
+
+mongoose.connection.on('error', (err) => {
+  console.error('MongoDB connection error:', err && err.message ? err.message : err);
+});
+mongoose.connection.on('disconnected', () => {
+  console.warn('MongoDB disconnected — driver will attempt to reconnect');
+});
 
 module.exports = app;
 
