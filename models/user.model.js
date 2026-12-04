@@ -78,6 +78,7 @@ const userSchema = new mongoose.Schema(
     state: { type: String, default: '', trim: true },
     zip_code: { type: String, default: '', trim: true },
     resetPasswordToken: { type: String, select: false },
+    tokensInvalidBefore: { type: Date, default: null },
     resetPasswordExpires: { type: Date, select: false },
     pushSubscription: { type: mongoose.Schema.Types.Mixed, default: null },
     pushSubscriptions: { type: [mongoose.Schema.Types.Mixed], default: [] },

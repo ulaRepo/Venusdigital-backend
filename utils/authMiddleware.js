@@ -23,7 +23,17 @@ function getTokenFromReq(req) {
 
 async function findUserFromToken(token) {
   const decoded = jwt.verify(token, JWT_SECRET);
-  return User.findById(decoded.id).select('-password -resetPasswordToken -resetPasswordExpires');
+  const user = await User.findById(decoded.id).select('-password -resetPasswordToken -resetPasswordExpires');
+  if (!user) return null;
+  if (user.tokensInvalidBefore && decoded.iat) {
+    const invalidBeforeMs = new Date(user.tokensInvalidBefore).getTime();
+    if (Number.isFinite(invalidBeforeMs) && (decoded.iat * 1000) < invalidBeforeMs) {
+      const err = new Error('Token invalidated');
+      err.name = 'TokenInvalidatedError';
+      throw err;
+    }
+  }
+  return user;
 }
 
 async function requireAuth(req, res, next) {
