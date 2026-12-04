@@ -340,10 +340,32 @@ router.post('/register', registerValidator, async (req, res, next) => {
   }
 });
 
-router.get('/logout', (req, res) => {
-  res.clearCookie('jwt', clearCookieOptions());
+function performLogout(req, res) {
+  try {
+    res.clearCookie('jwt', clearCookieOptions());
+  } catch (_) {}
+  // Also try common alternate clear options so cross-site cookies are dropped
+  try {
+    const sameSite = process.env.COOKIE_SAMESITE || (process.env.NODE_ENV === 'production' ? 'none' : 'lax');
+    const secureEnv = process.env.COOKIE_SECURE;
+    const secure = secureEnv != null
+      ? String(secureEnv).toLowerCase() === 'true'
+      : (sameSite === 'none' || process.env.NODE_ENV === 'production');
+    res.clearCookie('jwt', { httpOnly: true, path: '/', sameSite, secure });
+    res.clearCookie('jwt', { path: '/' });
+  } catch (_) {}
+  try {
+    if (req.session) {
+      req.session.destroy(() => {});
+    }
+  } catch (_) {}
+  try {
+    res.clearCookie('connect.sid', { path: '/' });
+  } catch (_) {}
   return res.json({ success: true, message: 'Logged out' });
-});
+}
+router.get('/logout', performLogout);
+router.post('/logout', performLogout);
 
 router.get('/me', requireAuth, (req, res) => res.json(safeUser(req.user)));
 

@@ -646,8 +646,6 @@ router.get('/dashboard/userwalletstatus/:id/:action', async (req, res) => {
 
 // Credit/debit. Bonus, profit and ref_bonus credit the field AND account balance.
 // Deposit/account balance credit only changes account balance. Deposit debit is forbidden.
-// Credit/debit. Bonus, profit and ref_bonus credit/debit the field AND account balance.
-// Account Balance (balance) can be credited or debited. "Deposit" is a credit-only alias for account balance.
 router.post('/dashboard/topup', async (req, res) => {
   try {
     const user = await User.findById(req.body.user_id);
@@ -659,7 +657,7 @@ router.post('/dashboard/topup', async (req, res) => {
     const fieldMap = { Bonus: 'bonus', Profit: 'profit', Ref_Bonus: 'ref_bonus', ROI: 'roi', balance: 'balance', Deposit: 'balance' };
     const target = fieldMap[field];
     if (!target) return res.status(422).json({ success: false, message: 'Select a valid account field' });
-    // Only the "Deposit" column is credit-only (express deposit). Account Balance may be debited.
+    // Only the "Deposit" column is credit-only. Account Balance may be debited.
     if (operation === 'debit' && field === 'Deposit') {
       return res.status(422).json({ success: false, message: 'Deposit field cannot be debited. Use Account Balance to debit funds.' });
     }
@@ -678,7 +676,6 @@ router.post('/dashboard/topup', async (req, res) => {
         setBalances(user, userAmount(user) + amount);
       }
     } else {
-      // debit
       if (target === 'balance') {
         setBalances(user, current - amount);
       } else {
@@ -688,35 +685,9 @@ router.post('/dashboard/topup', async (req, res) => {
     }
     await user.save({ validateBeforeSave: false });
 
-    const narration = operation === 'credit'
-      ? (field === 'balance' || field === 'Deposit' ? 'Express Deposit' : 'Credit')
-      : (field === 'balance' ? 'Admin Debit' : 'Credit Reversal');
-    const historyType = (field === 'balance' || field === 'Deposit')
-      ? (operation === 'credit' ? 'express deposit' : 'admin debit')
-      : target;
-    await createHistory(
-      user,
-      operation === 'credit' ? amount : -amount,
-      historyType,
-      narration,
-      'processed',
-      { source: 'admin', operation, field }
-    );
-    if (operation === 'credit') {
-      await createCreditNotification(user, amount, field === 'balance' || field === 'Deposit' ? 'Deposit' : field.replace('_', ' '));
-    } else {
-      try {
-        const symbol = currencySymbol(user.currency_code);
-        await notifyUser(
-          user,
-          'account',
-          'Account Debited',
-          `Your account has been debited by ${symbol}${Number(amount).toFixed(2)} (${field === 'balance' ? 'Account Balance' : field.replace('_', ' ')}).`,
-          '/user/accounthistory.html',
-          { icon: 'user', tag: `account-debited-${user._id}-${Date.now()}` }
-        );
-      } catch (_) {}
-    }
+    const narration = operation === 'credit' ? (field === 'balance' || field === 'Deposit' ? 'Express Deposit' : 'Credit') : 'Credit Reversal';
+    await createHistory(user, operation === 'credit' ? amount : -amount, field === 'balance' || field === 'Deposit' ? 'express deposit' : target, narration, operation === 'credit' ? 'processed' : 'processed', { source: 'admin', operation, field });
+    if (operation === 'credit') await createCreditNotification(user, amount, field === 'balance' || field === 'Deposit' ? 'Deposit' : field.replace('_', ' '));
     return adminResult(req, res, operation === 'credit' ? 'Account credited successfully' : 'Account debited successfully');
   } catch (error) { console.error('topup error:', error); return res.status(500).json({ success: false, message: 'Could not update account' }); }
 });
@@ -879,7 +850,6 @@ router.get('/dashboard/delsystemuser/:id', async (req, res) => {
     const id = req.params.id;
     const user = await User.findById(id);
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    // Only include models that are actually required/imported (undefined models throw and break delete)
     const models = [Deposit, Widthdraw, Trade, Verify, Notification, AccountHistory, SupportTicket].filter(Boolean);
     for (const Model of models) {
       for (const field of ['user', 'user_id', 'userId']) {
@@ -902,7 +872,6 @@ async function clearUserSessionsHandler(req, res) {
     user.tokensInvalidBefore = new Date();
     await user.save({ validateBeforeSave: false });
     try {
-      const mongoose = require('mongoose');
       const coll = mongoose.connection.collection('sessions');
       if (coll) {
         const uid = String(user._id);
