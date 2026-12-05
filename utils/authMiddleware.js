@@ -7,17 +7,25 @@ if (!JWT_SECRET) {
   throw new Error('JWT_SECRET must be set in production');
 }
 
-const maxAge = 3 * 24 * 60 * 60;
+// Default access token lifetime (seconds). Auth is JWT-only — not express-session.
+const maxAge = 14 * 24 * 60 * 60; // 14 days
+const maxAgeRemember = 30 * 24 * 60 * 60; // 30 days when "remember me"
 
-function createToken(id) {
-  return jwt.sign({ id: String(id) }, JWT_SECRET, { expiresIn: maxAge });
+function createToken(id, options = {}) {
+  const remember = !!(options && options.remember);
+  const expiresIn = remember ? maxAgeRemember : maxAge;
+  return jwt.sign({ id: String(id) }, JWT_SECRET, { expiresIn });
 }
 
 function getTokenFromReq(req) {
+  // Prefer Authorization Bearer (frontend stores JWT in localStorage for cross-origin)
+  const header = req.headers.authorization || req.headers.Authorization || '';
+  if (typeof header === 'string' && header.startsWith('Bearer ')) {
+    const t = header.slice(7).trim();
+    if (t) return t;
+  }
   const cookieToken = req.cookies && req.cookies.jwt;
   if (cookieToken) return cookieToken;
-  const header = req.headers.authorization || '';
-  if (header.startsWith('Bearer ')) return header.slice(7).trim() || null;
   return null;
 }
 
@@ -46,6 +54,9 @@ async function requireAuth(req, res, next) {
     const user = await findUserFromToken(token);
     if (!user) {
       return res.status(401).json({ error: 'User not found', success: false, message: 'User not found.' });
+    }
+    if (user.status === 'blocked') {
+      return res.status(403).json({ error: 'Account blocked', success: false, message: 'Your account has been blocked. Please contact support.' });
     }
     req.user = user;
     res.locals.user = user;
@@ -78,4 +89,4 @@ async function checkUser(req, res, next) {
   return next();
 }
 
-module.exports = { requireAuth, requireAdmin, checkUser, createToken, maxAge, JWT_SECRET, getTokenFromReq };
+module.exports = { requireAuth, requireAdmin, checkUser, createToken, maxAge, maxAgeRemember, JWT_SECRET, getTokenFromReq };

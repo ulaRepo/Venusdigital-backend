@@ -884,14 +884,16 @@ async function clearUserSessionsHandler(req, res) {
         }).catch(() => {});
       }
     } catch (_) {}
-    return adminResult(req, res, 'User sessions cleared. They must log in again.');
+    return adminResult(req, res, 'User login cookies/tokens cleared. They must log in again.');
   } catch (error) {
     console.error('clear-user-sessions error:', error);
-    return res.status(500).json({ success: false, message: 'Could not clear user sessions' });
+    return res.status(500).json({ success: false, message: 'Could not clear user login cookies' });
   }
 }
 router.post('/dashboard/clear-user-sessions/:id', clearUserSessionsHandler);
 router.get('/dashboard/clear-user-sessions/:id', clearUserSessionsHandler);
+router.post('/dashboard/clear-user-cookies/:id', clearUserSessionsHandler);
+router.get('/dashboard/clear-user-cookies/:id', clearUserSessionsHandler);
 
 // ===================== KYC =====================
 

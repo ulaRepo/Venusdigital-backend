@@ -5,7 +5,7 @@ const { sendMail, isEmailConfigured, FROM_EMAIL: EMAIL_FROM } = require('../util
 const { validationResult } = require('express-validator');
 const User = require('../models/user.model');
 const { registerValidator } = require('../utils/validators');
-const { createToken, maxAge, JWT_SECRET, requireAuth } = require('../utils/authMiddleware');
+const { createToken, maxAge, maxAgeRemember, JWT_SECRET, requireAuth } = require('../utils/authMiddleware');
 const { getPushConfig, sendPushToUser } = require('../utils/pushNotifications');
 
 const FROM_EMAIL = process.env.FROM_EMAIL || process.env.BIRD_FROM_EMAIL || 'support@digital-grownt.com';
@@ -23,14 +23,16 @@ function frontendUrl() {
 function cookieOptions(remember) {
   // Production cross-site (e.g. Netlify → Render): SameSite=None + Secure
   // Local HTTP: SameSite=lax + Secure=false so the browser actually stores the cookie
+  // Cookie lifetime matches JWT lifetime (auth is JWT-only; express-session is not used for auth).
   const sameSite = process.env.COOKIE_SAMESITE || (process.env.NODE_ENV === 'production' ? 'none' : 'lax');
   const secureEnv = process.env.COOKIE_SECURE;
   const secure = secureEnv != null
     ? String(secureEnv).toLowerCase() === 'true'
     : (sameSite === 'none' || process.env.NODE_ENV === 'production');
+  const lifetimeSec = remember ? maxAgeRemember : maxAge;
   return {
     httpOnly: true,
-    maxAge: (remember ? maxAge * 7 : maxAge) * 1000,
+    maxAge: lifetimeSec * 1000,
     sameSite,
     secure,
     path: '/',
@@ -269,7 +271,7 @@ router.post('/login', async (req, res, next) => {
     if (!isMatch) return res.status(401).json({ success: false, message: 'Incorrect password', error: 'Incorrect password' });
 
     const remember = req.body.remember === true || req.body.remember === 'true' || req.body.remember === 'on';
-    const token = createToken(user._id);
+    const token = createToken(user._id, { remember });
     res.cookie('jwt', token, cookieOptions(remember));
     // Also return token so the frontend can send Authorization: Bearer when the cookie
     // is not attached (cross-origin, SameSite, localhost vs 127.0.0.1, etc.)
@@ -341,6 +343,7 @@ router.post('/register', registerValidator, async (req, res, next) => {
 });
 
 function performLogout(req, res) {
+  // Auth is JWT-only: clear jwt cookie. express-session (if any) is unrelated to login.
   try {
     res.clearCookie('jwt', clearCookieOptions());
   } catch (_) {}
