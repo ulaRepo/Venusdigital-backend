@@ -21,9 +21,7 @@ function frontendUrl() {
 }
 
 function cookieOptions(remember) {
-  // Production cross-site (e.g. Netlify → Render): SameSite=None + Secure
-  // Local HTTP: SameSite=lax + Secure=false so the browser actually stores the cookie
-  // Cookie lifetime matches JWT lifetime (auth is JWT-only; express-session is not used for auth).
+  // JWT cookie only — express-session is not used for login/register.
   const sameSite = process.env.COOKIE_SAMESITE || (process.env.NODE_ENV === 'production' ? 'none' : 'lax');
   const secureEnv = process.env.COOKIE_SECURE;
   const secure = secureEnv != null
@@ -343,11 +341,8 @@ router.post('/register', registerValidator, async (req, res, next) => {
 });
 
 function performLogout(req, res) {
-  // Auth is JWT-only: clear jwt cookie. express-session (if any) is unrelated to login.
-  try {
-    res.clearCookie('jwt', clearCookieOptions());
-  } catch (_) {}
-  // Also try common alternate clear options so cross-site cookies are dropped
+  // Auth is JWT-only: clear jwt cookie. Does not depend on express-session for login.
+  try { res.clearCookie('jwt', clearCookieOptions()); } catch (_) {}
   try {
     const sameSite = process.env.COOKIE_SAMESITE || (process.env.NODE_ENV === 'production' ? 'none' : 'lax');
     const secureEnv = process.env.COOKIE_SECURE;
@@ -356,14 +351,6 @@ function performLogout(req, res) {
       : (sameSite === 'none' || process.env.NODE_ENV === 'production');
     res.clearCookie('jwt', { httpOnly: true, path: '/', sameSite, secure });
     res.clearCookie('jwt', { path: '/' });
-  } catch (_) {}
-  try {
-    if (req.session) {
-      req.session.destroy(() => {});
-    }
-  } catch (_) {}
-  try {
-    res.clearCookie('connect.sid', { path: '/' });
   } catch (_) {}
   return res.json({ success: true, message: 'Logged out' });
 }

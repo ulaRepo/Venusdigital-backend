@@ -7,9 +7,9 @@ if (!JWT_SECRET) {
   throw new Error('JWT_SECRET must be set in production');
 }
 
-// Default access token lifetime (seconds). Auth is JWT-only — not express-session.
-const maxAge = 14 * 24 * 60 * 60; // 14 days
-const maxAgeRemember = 30 * 24 * 60 * 60; // 30 days when "remember me"
+// Auth is JWT-only (not express-session for login/register).
+const maxAge = 14 * 24 * 60 * 60;
+const maxAgeRemember = 30 * 24 * 60 * 60;
 
 function createToken(id, options = {}) {
   const remember = !!(options && options.remember);
@@ -18,14 +18,14 @@ function createToken(id, options = {}) {
 }
 
 function getTokenFromReq(req) {
-  // Prefer Authorization Bearer (frontend stores JWT in localStorage for cross-origin)
+  // Cookie first so admin "login as user" (sets jwt cookie) overrides a stale Bearer token.
+  const cookieToken = req.cookies && req.cookies.jwt;
+  if (cookieToken) return cookieToken;
   const header = req.headers.authorization || req.headers.Authorization || '';
   if (typeof header === 'string' && header.startsWith('Bearer ')) {
     const t = header.slice(7).trim();
     if (t) return t;
   }
-  const cookieToken = req.cookies && req.cookies.jwt;
-  if (cookieToken) return cookieToken;
   return null;
 }
 
@@ -49,7 +49,6 @@ async function requireAuth(req, res, next) {
   if (!token) {
     return res.status(401).json({ error: 'Not authenticated', success: false, message: 'Unauthorized. Please login.' });
   }
-
   try {
     const user = await findUserFromToken(token);
     if (!user) {
