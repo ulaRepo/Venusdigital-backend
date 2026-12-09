@@ -22,21 +22,46 @@ function normalizeOrigin(url) {
 const FRONTEND_URL = normalizeOrigin(process.env.FRONTEND_URL);
 if (!FRONTEND_URL) throw new Error('FRONTEND_URL must be set');
 
-const allowedOrigins = [FRONTEND_URL].filter(Boolean);
+function buildAllowedOrigins() {
+  const set = new Set();
+  function add(raw) {
+    const n = normalizeOrigin(raw);
+    if (!n) return;
+    set.add(n);
+    try {
+      const u = new URL(n);
+      const host = u.hostname;
+      if (host.startsWith('www.')) {
+        set.add(normalizeOrigin(u.protocol + '//' + host.slice(4) + (u.port ? ':' + u.port : '')));
+      } else {
+        set.add(normalizeOrigin(u.protocol + '//www.' + host + (u.port ? ':' + u.port : '')));
+      }
+    } catch (_) {}
+  }
+  add(FRONTEND_URL);
+  const extra = process.env.FRONTEND_URLS || process.env.CORS_ORIGINS || '';
+  String(extra).split(',').map(function (s) { return s.trim(); }).filter(Boolean).forEach(add);
+  return set;
+}
+
+const allowedOrigins = buildAllowedOrigins();
 
 app.use(cors({
   origin: function (origin, callback) {
+    // Mobile Safari / WebViews may omit Origin on some navigations
     if (!origin) return callback(null, true);
     const normalized = normalizeOrigin(origin);
-    if (allowedOrigins.includes(normalized)) {
+    if (allowedOrigins.has(normalized)) {
       return callback(null, true);
     }
-    console.warn('CORS blocked origin:', origin);
+    console.warn('CORS blocked origin:', origin, 'allowed:', Array.from(allowedOrigins));
     return callback(new Error('Not allowed by CORS'));
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin'],
+  exposedHeaders: ['Set-Cookie'],
+  optionsSuccessStatus: 204
 }));
 app.use(cookieParser());
 app.use(express.static('public'));
