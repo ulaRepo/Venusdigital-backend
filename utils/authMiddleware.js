@@ -18,14 +18,16 @@ function createToken(id, options = {}) {
 }
 
 function getTokenFromReq(req) {
-  // Cookie first so admin "login as user" (sets jwt cookie) overrides a stale Bearer token.
-  const cookieToken = req.cookies && req.cookies.jwt;
-  if (cookieToken) return cookieToken;
+  // Prefer Authorization Bearer first.
+  // iOS Safari often blocks cross-site cookies; Android may still send the jwt cookie.
+  // Admin "login as user" updates localStorage token, so Bearer is the source of truth after that.
   const header = req.headers.authorization || req.headers.Authorization || '';
   if (typeof header === 'string' && header.startsWith('Bearer ')) {
     const t = header.slice(7).trim();
     if (t) return t;
   }
+  const cookieToken = req.cookies && req.cookies.jwt;
+  if (cookieToken) return cookieToken;
   return null;
 }
 
