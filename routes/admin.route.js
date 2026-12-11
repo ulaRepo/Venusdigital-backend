@@ -626,6 +626,49 @@ router.get('/dashboard/uunblock/:id', async (req, res) => {
   } catch (error) { console.error(error); return res.status(500).json({ success: false, message: 'Could not unblock user' }); }
 });
 
+// Toggle dynamic admin access for a user (isAdmin flag — not a multi-role system)
+router.post('/dashboard/toggle-admin/:id', async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+
+    const primaryAdmin = String(process.env.ADMIN_EMAIL || '').toLowerCase().trim();
+    if (primaryAdmin && String(user.email || '').toLowerCase().trim() === primaryAdmin) {
+      return res.status(400).json({ success: false, message: 'Cannot demote the primary admin account' });
+    }
+
+    // Do not allow removing your own admin access
+    if (req.user && String(req.user._id) === String(user._id) && user.isAdmin) {
+      return res.status(400).json({ success: false, message: 'You cannot demote your own admin access' });
+    }
+
+    user.isAdmin = !Boolean(user.isAdmin);
+    user.role = user.isAdmin ? 'ADMIN' : 'CLIENT';
+    await user.save({ validateBeforeSave: false });
+
+    return res.json({
+      success: true,
+      message: user.isAdmin
+        ? `${user.username || user.email} is now an admin. They will enter the admin dashboard on login.`
+        : `${user.username || user.email} has been demoted to a normal user.`,
+      isAdmin: user.isAdmin,
+      role: user.role,
+      user: {
+        _id: user._id,
+        username: user.username,
+        email: user.email,
+        isAdmin: user.isAdmin,
+        role: user.role,
+      },
+    });
+  } catch (error) {
+    console.error('toggle-admin error:', error);
+    return res.status(500).json({ success: false, message: 'Could not toggle admin access' });
+  }
+});
+
+
+
 router.get('/dashboard/usertrademode/:id/:action', async (req, res) => {
   try {
     if (!['on', 'off'].includes(req.params.action)) return res.status(422).json({ success: false, message: 'Invalid trade mode' });

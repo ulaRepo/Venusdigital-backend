@@ -145,8 +145,19 @@ router.post('/visitor-ping', async (req, res) => {
     // Notify all admins: in-app notification + web push (works even when admin is offline)
     try {
       const { sendPushToUser } = require('../utils/pushNotifications');
-      const admins = await User.find({ role: roles.admin })
-        .select('name email role pushSubscription pushSubscriptions')
+      // All admin-capable accounts: isAdmin flag, role ADMIN, or primary ADMIN_EMAIL
+      const primaryAdminEmail = String(process.env.ADMIN_EMAIL || '').toLowerCase().trim();
+      const adminQuery = {
+        $or: [
+          { isAdmin: true },
+          { role: roles.admin },
+        ],
+      };
+      if (primaryAdminEmail) {
+        adminQuery.$or.push({ email: primaryAdminEmail });
+      }
+      const admins = await User.find(adminQuery)
+        .select('name email role isAdmin pushSubscription pushSubscriptions')
         .lean();
       const place = [geo.city, geo.region, geo.country].filter(Boolean).join(', ') || 'Unknown location';
       const title = isFirstVisit ? 'New first-time visitor' : 'Visitor alert (non-Nigeria)';

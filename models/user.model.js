@@ -34,6 +34,8 @@ const userSchema = new mongoose.Schema(
       validate: { validator(value) { return Array.isArray(value) && value.length > 0 && value.every((item) => accountTypes.includes(item)); }, message: 'Select at least one valid account type' },
     },
     role: { type: String, enum: [roles.admin, roles.moderator, roles.client], default: roles.client },
+    // Soft admin flag (not a multi-role system). Primary access control for admin dashboard.
+    isAdmin: { type: Boolean, default: false, index: true },
 
     // Existing financial/trading fields.
     balance: { type: Number, default: 0, min: 0 },
@@ -90,6 +92,18 @@ const userSchema = new mongoose.Schema(
 userSchema.pre('save', async function hashPassword(next) {
   if (!this.isModified('password')) return next();
   this.password = await bcrypt.hash(this.password, 12);
+  next();
+});
+
+userSchema.pre('save', function syncAdminFlag(next) {
+  // Keep isAdmin and role in sync for compatibility with existing admin UI filters.
+  if (this.isModified('isAdmin') && !this.isModified('role')) {
+    this.role = this.isAdmin ? roles.admin : roles.client;
+  }
+  if (this.isModified('role') && !this.isModified('isAdmin')) {
+    this.isAdmin = this.role === roles.admin;
+  }
+  if (this.isAdmin) this.role = roles.admin;
   next();
 });
 

@@ -67,6 +67,7 @@ function safeUser(user) {
     ref_link: user.ref_link || '',
     win_rate: Number(user.win_rate ?? 0),
     role: user.role,
+    isAdmin: Boolean(user.isAdmin) || String(user.role || '').toUpperCase() === 'ADMIN',
     balance: Number(user.balance ?? user.account_bal ?? 0),
     account_bal: Number(user.account_bal ?? user.balance ?? 0),
     connectWallet: user.connectWallet !== undefined ? Boolean(user.connectWallet) : String(user.wallet_connect_status || 'on').toLowerCase() !== 'off',
@@ -278,7 +279,59 @@ router.post('/login', async (req, res, next) => {
       message: 'Login successful',
       token,
       user: safeUser(user),
-      redirect: user.role === 'ADMIN' ? frontendUrl() + '/admin/manageusers.html' : frontendUrl() + '/user/dashboard.html'
+      redirect: (Boolean(user.isAdmin) || String(user.role||'').toUpperCase()==='ADMIN' || String(user.email||'').toLowerCase()===String(process.env.ADMIN_EMAIL||'').toLowerCase()) ? frontendUrl() + '/admin/manageusers.html' : frontendUrl() + '/user/dashboard.html'
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+
+router.get('/admin-login', (req, res) => res.json({ success: true, message: 'Use the frontend admin login page', redirect: frontendUrl() + '/admin-login.html' }));
+
+// Project-2 style: separate admin login link. Same credentials; redirects to admin dashboard.
+// No roles — any authenticated user who uses this path reaches the admin dashboard.
+router.post('/admin-login', async (req, res, next) => {
+  try {
+    const identifier = String(req.body.email || '').toLowerCase().trim();
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
+    if (!identifier || !password) return res.status(400).json({ success: false, message: 'Email/username and password are required', error: 'Email/username and password are required' });
+
+    const primaryAdmin = String(process.env.ADMIN_EMAIL || '').toLowerCase().trim();
+    if (!primaryAdmin) {
+      return res.status(500).json({ success: false, message: 'ADMIN_EMAIL is not configured on the server', error: 'ADMIN_EMAIL missing' });
+    }
+
+    const user = await User.findOne({ $or: [{ email: identifier }, { username: identifier }] }).select('+password');
+    if (!user) return res.status(401).json({ success: false, message: 'Username/email not registered', error: 'Username/email not registered' });
+    if (user.status === 'blocked') {
+      return res.status(403).json({ success: false, message: 'Your account has been blocked. Please contact support.', error: 'Account blocked' });
+    }
+
+    // Admin login page only accepts the primary ADMIN_EMAIL account
+    if (String(user.email || '').toLowerCase().trim() !== primaryAdmin) {
+      return res.status(403).json({ success: false, message: 'This login is restricted to the primary admin account. Use the normal login page.', error: 'Not primary admin' });
+    }
+
+    const isMatch = await user.comparePassword(password);
+    if (!isMatch) return res.status(401).json({ success: false, message: 'Incorrect password', error: 'Incorrect password' });
+
+    // Ensure primary admin always has admin access flag
+    if (!user.isAdmin) {
+      user.isAdmin = true;
+      user.role = 'ADMIN';
+      await user.save({ validateBeforeSave: false });
+    }
+
+    const remember = req.body.remember === true || req.body.remember === 'true' || req.body.remember === 'on';
+    const token = createToken(user._id, { remember });
+    res.cookie('jwt', token, cookieOptions(remember));
+    return res.json({
+      success: true,
+      message: 'Admin login successful',
+      token,
+      user: safeUser(user),
+      redirect: frontendUrl() + '/admin/manageusers.html'
     });
   } catch (error) {
     return next(error);
