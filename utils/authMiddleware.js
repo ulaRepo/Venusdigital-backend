@@ -1,17 +1,12 @@
 /**
- * Auth middleware — Project-2 style (cookie JWT + secret piuscandothis).
- * Extended only so the SPA / iOS can also send Authorization: Bearer when the
- * cookie is blocked (Safari ITP, different port, etc.).
- *
- * Project 2 original had only requireAuth + checkUser (no roles).
+ * Auth middleware — Project-2 style.
+ * Cookie JWT first (secret piuscandothis), Bearer fallback for SPA / iOS.
+ * No roles. requireAdmin is the same as requireAuth (any logged-in user).
  */
 const jwt = require('jsonwebtoken');
 const User = require('../models/user.model');
 
-// Exact Project-2 secret
 const JWT_SECRET = process.env.JWT_SECRET || 'piuscandothis';
-
-// Project-2 used 3 days; keep a remember-me option for convenience
 const maxAge = 3 * 24 * 60 * 60;
 const maxAgeRemember = 30 * 24 * 60 * 60;
 
@@ -22,10 +17,8 @@ function createToken(id, options = {}) {
 }
 
 function getTokenFromReq(req) {
-  // Project-2: cookie first
   const cookieToken = req.cookies && req.cookies.jwt;
   if (cookieToken) return cookieToken;
-  // SPA / iOS fallback when cookie is not sent
   const header = req.headers.authorization || req.headers.Authorization || '';
   if (typeof header === 'string' && header.startsWith('Bearer ')) {
     const t = header.slice(7).trim();
@@ -49,10 +42,6 @@ async function findUserFromToken(token) {
   return user;
 }
 
-/**
- * Project-2 requireAuth — verify jwt cookie (or Bearer fallback).
- * Returns JSON 401 for API clients instead of redirect (SPA architecture).
- */
 async function requireAuth(req, res, next) {
   const token = getTokenFromReq(req);
   if (!token) {
@@ -91,38 +80,11 @@ async function requireAuth(req, res, next) {
   }
 }
 
-/**
- * Project-2 had no roles. Admin pages are protected the same as any auth route.
- * Soft check kept only for API safety when isAdmin flag / ADMIN_EMAIL is set;
- * if neither is configured on the user, a valid login still passes (Project-2 behavior).
- */
-function userIsAdmin(user) {
-  if (!user) return false;
-  if (user.isAdmin === true) return true;
-  if (String(user.role || '').toUpperCase() === 'ADMIN') return true;
-  const primary = String(process.env.ADMIN_EMAIL || '').toLowerCase().trim();
-  if (primary && String(user.email || '').toLowerCase().trim() === primary) return true;
-  return false;
-}
-
+/** Same as requireAuth — no roles. Any logged-in user may use admin APIs. */
 function requireAdmin(req, res, next) {
-  // Exact Project-2 spirit: if authenticated, continue.
-  // Prefer isAdmin when present; never bounce a valid session.
-  if (!req.user) {
-    return res.status(401).json({
-      error: 'Not authenticated',
-      success: false,
-      message: 'Unauthorized. Please login.',
-    });
-  }
-  // Allow any authenticated user for admin routes (Project-2).
-  // Frontend login destinations still route admins vs users.
-  return next();
+  return requireAuth(req, res, next);
 }
 
-/**
- * Project-2 checkUser — attach user to res.locals when cookie/token is valid.
- */
 async function checkUser(req, res, next) {
   const token = getTokenFromReq(req);
   if (!token) {
@@ -149,5 +111,4 @@ module.exports = {
   maxAgeRemember,
   JWT_SECRET,
   getTokenFromReq,
-  userIsAdmin,
 };
