@@ -21,12 +21,14 @@ function frontendUrl() {
 }
 
 function cookieOptions(remember) {
-  // JWT cookie only — express-session is not used for login/register.
+  // Project-2 style JWT cookie.
+  // iOS Safari blocks cross-site cookies aggressively — SPA clients MUST also
+  // keep the Bearer token in localStorage (admin-login / login already do this).
   const sameSite = process.env.COOKIE_SAMESITE || (process.env.NODE_ENV === 'production' ? 'none' : 'lax');
   const secureEnv = process.env.COOKIE_SECURE;
   const secure = secureEnv != null
     ? String(secureEnv).toLowerCase() === 'true'
-    : (sameSite === 'none' || process.env.NODE_ENV === 'production');
+    : (String(sameSite).toLowerCase() === 'none' || process.env.NODE_ENV === 'production');
   const lifetimeSec = remember ? maxAgeRemember : maxAge;
   return {
     httpOnly: true,
