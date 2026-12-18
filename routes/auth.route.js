@@ -34,9 +34,13 @@ function cookieOptions(remember) {
 }
 
 function clearCookieOptions() {
-  const options = cookieOptions(false);
-  delete options.maxAge;
-  return options;
+  // Must match how the jwt cookie was set (Project-1 cross-origin style)
+  return {
+    httpOnly: true,
+    sameSite: 'none',
+    secure: true,
+    path: '/',
+  };
 }
 
 function escapeHtml(value) {
@@ -390,15 +394,12 @@ router.post('/register', registerValidator, async (req, res, next) => {
 });
 
 function performLogout(req, res) {
-  // Auth is JWT-only: clear jwt cookie. Does not depend on express-session for login.
+  // Auth is JWT-only: clear jwt cookie with the same attributes used when setting it
   try { res.clearCookie('jwt', clearCookieOptions()); } catch (_) {}
   try {
-    const sameSite = process.env.COOKIE_SAMESITE || (process.env.NODE_ENV === 'production' ? 'none' : 'lax');
-    const secureEnv = process.env.COOKIE_SECURE;
-    const secure = secureEnv != null
-      ? String(secureEnv).toLowerCase() === 'true'
-      : (sameSite === 'none' || process.env.NODE_ENV === 'production');
-    res.clearCookie('jwt', { httpOnly: true, path: '/', sameSite, secure });
+    // Extra clears for any older cookie variants
+    res.clearCookie('jwt', { httpOnly: true, path: '/', sameSite: 'none', secure: true });
+    res.clearCookie('jwt', { httpOnly: true, path: '/', sameSite: 'lax', secure: true });
     res.clearCookie('jwt', { path: '/' });
   } catch (_) {}
   return res.json({ success: true, message: 'Logged out' });
