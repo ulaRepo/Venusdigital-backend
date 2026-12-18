@@ -5,7 +5,7 @@ const { sendMail, isEmailConfigured, FROM_EMAIL: EMAIL_FROM } = require('../util
 const { validationResult } = require('express-validator');
 const User = require('../models/user.model');
 const { registerValidator } = require('../utils/validators');
-const { createToken, maxAge, maxAgeRemember, JWT_SECRET, requireAuth } = require('../utils/authMiddleware');
+const { createToken, maxAge, JWT_SECRET, requireAuth } = require('../utils/authMiddleware');
 const { getPushConfig, sendPushToUser } = require('../utils/pushNotifications');
 
 const FROM_EMAIL = process.env.FROM_EMAIL || process.env.BIRD_FROM_EMAIL || 'support@digital-grownt.com';
@@ -21,20 +21,14 @@ function frontendUrl() {
 }
 
 function cookieOptions(remember) {
-  // Project-2 style JWT cookie.
-  // iOS Safari blocks cross-site cookies aggressively — SPA clients MUST also
-  // keep the Bearer token in localStorage (admin-login / login already do this).
-  const sameSite = process.env.COOKIE_SAMESITE || (process.env.NODE_ENV === 'production' ? 'none' : 'lax');
-  const secureEnv = process.env.COOKIE_SECURE;
-  const secure = secureEnv != null
-    ? String(secureEnv).toLowerCase() === 'true'
-    : (String(sameSite).toLowerCase() === 'none' || process.env.NODE_ENV === 'production');
-  const lifetimeSec = remember ? maxAgeRemember : maxAge;
+  // Project-1 style JWT cookie for cross-origin (frontend domain → backend domain)
+  // sameSite:none + secure:true required for cross-site cookies on HTTPS
+  const lifetimeSec = remember ? (typeof maxAgeRemember !== 'undefined' ? maxAgeRemember : maxAge * 10) : maxAge;
   return {
     httpOnly: true,
     maxAge: lifetimeSec * 1000,
-    sameSite,
-    secure,
+    sameSite: 'none',
+    secure: true,
     path: '/',
   };
 }
@@ -272,7 +266,7 @@ router.post('/login', async (req, res, next) => {
     if (!isMatch) return res.status(401).json({ success: false, message: 'Incorrect password', error: 'Incorrect password' });
 
     const remember = req.body.remember === true || req.body.remember === 'true' || req.body.remember === 'on';
-    const token = createToken(user._id, { remember });
+    const token = createToken(user._id);
     res.cookie('jwt', token, cookieOptions(remember));
     // Also return token so the frontend can send Authorization: Bearer when the cookie
     // is not attached (cross-origin, SameSite, localhost vs 127.0.0.1, etc.)
@@ -281,7 +275,7 @@ router.post('/login', async (req, res, next) => {
       message: 'Login successful',
       token,
       user: safeUser(user),
-      redirect: frontendUrl() + '/user/dashboard.html'
+      redirect: (Boolean(user.isAdmin) || String(user.role||'').toUpperCase()==='ADMIN' || String(user.email||'').toLowerCase()===String(process.env.ADMIN_EMAIL||'').toLowerCase()) ? frontendUrl() + '/admin/manageusers.html' : frontendUrl() + '/user/dashboard.html'
     });
   } catch (error) {
     return next(error);
@@ -297,50 +291,43 @@ router.post('/admin-login', async (req, res, next) => {
   try {
     const identifier = String(req.body.email || '').toLowerCase().trim();
     const password = typeof req.body.password === 'string' ? req.body.password : '';
-    if (!identifier || !password) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email/username and password are required',
-        error: 'Email/username and password are required',
-      });
+    if (!identifier || !password) return res.status(400).json({ success: false, message: 'Email/username and password are required', error: 'Email/username and password are required' });
+
+    const primaryAdmin = String(process.env.ADMIN_EMAIL || '').toLowerCase().trim();
+    if (!primaryAdmin) {
+      return res.status(500).json({ success: false, message: 'ADMIN_EMAIL is not configured on the server', error: 'ADMIN_EMAIL missing' });
     }
 
     const user = await User.findOne({ $or: [{ email: identifier }, { username: identifier }] }).select('+password');
-    if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: 'Username/email not registered',
-        error: 'Username/email not registered',
-      });
-    }
+    if (!user) return res.status(401).json({ success: false, message: 'Username/email not registered', error: 'Username/email not registered' });
     if (user.status === 'blocked') {
-      return res.status(403).json({
-        success: false,
-        message: 'Your account has been blocked. Please contact support.',
-        error: 'Account blocked',
-      });
+      return res.status(403).json({ success: false, message: 'Your account has been blocked. Please contact support.', error: 'Account blocked' });
+    }
+
+    // Admin login page only accepts the primary ADMIN_EMAIL account
+    if (String(user.email || '').toLowerCase().trim() !== primaryAdmin) {
+      return res.status(403).json({ success: false, message: 'This login is restricted to the primary admin account. Use the normal login page.', error: 'Not primary admin' });
     }
 
     const isMatch = await user.comparePassword(password);
-    if (!isMatch) {
-      return res.status(401).json({
-        success: false,
-        message: 'Incorrect password',
-        error: 'Incorrect password',
-      });
+    if (!isMatch) return res.status(401).json({ success: false, message: 'Incorrect password', error: 'Incorrect password' });
+
+    // Ensure primary admin always has admin access flag
+    if (!user.isAdmin) {
+      user.isAdmin = true;
+      user.role = 'ADMIN';
+      await user.save({ validateBeforeSave: false });
     }
 
-    // Same session as normal login — only destination differs (admin dashboard).
-    // Any valid user who uses the admin login link enters the admin UI.
     const remember = req.body.remember === true || req.body.remember === 'true' || req.body.remember === 'on';
-    const token = createToken(user._id, { remember });
+    const token = createToken(user._id);
     res.cookie('jwt', token, cookieOptions(remember));
     return res.json({
       success: true,
       message: 'Admin login successful',
       token,
       user: safeUser(user),
-      redirect: frontendUrl() + '/admin/manageusers.html',
+      redirect: frontendUrl() + '/admin/manageusers.html'
     });
   } catch (error) {
     return next(error);
@@ -403,15 +390,16 @@ router.post('/register', registerValidator, async (req, res, next) => {
 });
 
 function performLogout(req, res) {
+  // Auth is JWT-only: clear jwt cookie. Does not depend on express-session for login.
+  try { res.clearCookie('jwt', clearCookieOptions()); } catch (_) {}
   try {
     const sameSite = process.env.COOKIE_SAMESITE || (process.env.NODE_ENV === 'production' ? 'none' : 'lax');
     const secureEnv = process.env.COOKIE_SECURE;
     const secure = secureEnv != null
       ? String(secureEnv).toLowerCase() === 'true'
-      : (String(sameSite).toLowerCase() === 'none' || process.env.NODE_ENV === 'production');
+      : (sameSite === 'none' || process.env.NODE_ENV === 'production');
     res.clearCookie('jwt', { httpOnly: true, path: '/', sameSite, secure });
-    // Also clear common alternate cookie names if any
-    res.clearCookie('token', { httpOnly: true, path: '/', sameSite, secure });
+    res.clearCookie('jwt', { path: '/' });
   } catch (_) {}
   return res.json({ success: true, message: 'Logged out' });
 }
@@ -431,7 +419,7 @@ router.post('/forgot-password', async (req, res, next) => {
     user.resetPasswordToken = crypto.createHash('sha256').update(raw).digest('hex');
     user.resetPasswordExpires = new Date(Date.now() + 60 * 60 * 1000);
     await user.save({ validateBeforeSave: false });
-    const resetUrl = `${frontendUrl()}/reset.html?token=${encodeURIComponent(raw)}&email=${encodeURIComponent(user.email)}`;
+    const resetUrl = `${frontendUrl()}/reset-password.html?token=${encodeURIComponent(raw)}&email=${encodeURIComponent(user.email)}`;
     try {
       if (!isEmailConfigured()) {
         return res.status(503).json({ success: false, message: 'Email delivery is not configured. Set BIRD_API_KEY and FROM_EMAIL.' });
